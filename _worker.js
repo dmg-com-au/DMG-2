@@ -106,11 +106,19 @@ async function smtpSend(env, { to, from, fromName, subject, html, text, replyTo 
   }
 }
 
-async function sendMail(env, { subject, text, html, replyTo }, connectFn) {
-  const to = (env.NOTIFY_TO || env.TO_EMAIL || "hello@UXagency.com.au").split(",").map((s) => s.trim()).filter(Boolean);
+async function sendMail(env, { to: sendTo, subject, text, html, replyTo }, connectFn) {
+  const to = sendTo ? [sendTo] : (env.NOTIFY_TO || env.TO_EMAIL || "hello@UXagency.com.au").split(",").map((s) => s.trim()).filter(Boolean);
   const from = env.MAIL_FROM || env.FROM_EMAIL || env.SMTP_USER || "no-reply@uxagency.com.au";
   const fromName = env.MAIL_FROM_NAME || "UX Agency Website";
   const p = { to, from, fromName, subject, text, html, replyTo };
+  if (env.BREVO_API_KEY) {                                                           // 0) Brevo
+    const r = await fetch("https://api.brevo.com/v3/smtp/email", {
+      method: "POST", headers: { "api-key": env.BREVO_API_KEY, "content-type": "application/json" },
+      body: JSON.stringify({ sender: { name: fromName, email: from }, to: to.map((email) => ({ email })), subject, textContent: text, htmlContent: html, ...(replyTo ? { replyTo: { email: replyTo } } : {}) }),
+    });
+    if (!r.ok) throw new Error(`Brevo ${r.status}: ${(await r.text()).slice(0, 300)}`);
+    return;
+  }
   if (env.SMTP_USER && env.SMTP_PASS) return smtpSend(env, p, connectFn);          // 1) Gmail/any SMTP (like the old PHP)
   if (env.RESEND_API_KEY) {                                                          // 2) Resend
     const r = await fetch("https://api.resend.com/emails", {
@@ -161,6 +169,19 @@ async function mailchimpSync(env, kind, f, optin) {
   const t = await fetch(url + "/tags", { method: "POST", headers, body: JSON.stringify({ tags: [{ name: tag, status: "active" }] }) });
   if (!t.ok) throw new Error(`Mailchimp tag ${t.status}: ${(await t.text()).slice(0, 200)}`);
   return { status: (member.status || "ok") + note };
+}
+
+/* ---------------- Welcome email to the visitor ---------------- */
+// Fixed wording only: no visitor text, so the forms can't be used to send spam.
+const WELCOME = {
+  newsletter: ["Welcome to UX Agency", "Thanks for signing up. We're glad to have you."],
+  contact: ["Thanks for contacting UX Agency", "We have received your message and will reply soon."],
+  brief: ["We have received your project brief", "Thanks for sending us your brief. We will review it and be in touch."],
+};
+async function sendWelcome(env, kind, email) {
+  const [subject, line] = WELCOME[kind];
+  const replyTo = (env.NOTIFY_TO || "hello@uxagency.com.au").split(",")[0].trim();
+  await sendMail(env, { to: email, subject, replyTo, text: `Hi,\n\n${line}\n\nUX Agency`, html: `<p>Hi,</p><p>${esc(line)}</p><p>UX Agency</p>` });
 }
 
 /* ---------------- Request handling ---------------- */
@@ -252,6 +273,9 @@ async function handleSubmission(request, env, kind) {
     if (id) await env.DB.prepare("UPDATE submissions SET email_sent = ?, email_error = ? WHERE id = ?").bind(notified ? 1 : 0, notified ? null : mailError.slice(0, 500), id).run();
   } catch (e) { console.error("D1 update failed:", e && e.message || e); }
 
+  try { await sendWelcome(env, kind, f.email); }
+  catch (e) { console.error("Welcome email failed:", (e && e.message) || e); }
+
   let mcStatus = "", mcError = "";
   if (env.MC_API_KEY && env.MC_AUDIENCE_ID) {
     try {
@@ -277,7 +301,7 @@ async function api(request, env, path) {
   path = path.replace(/\/+$/, "");
   if (path === "/api/health") {
     const r = { worker: "ok", d1_binding: !!env.DB, d1_table: null,
-      email_provider: env.SMTP_USER && env.SMTP_PASS ? "smtp" : env.RESEND_API_KEY ? "resend" : env.EMAIL ? "send_email-binding" : "none",
+      email_provider: env.BREVO_API_KEY ? "brevo" : env.SMTP_USER && env.SMTP_PASS ? "smtp" : env.RESEND_API_KEY ? "resend" : env.EMAIL ? "send_email-binding" : "none",
       notify_to: env.NOTIFY_TO || env.TO_EMAIL || "(default hello@UXagency.com.au)",
       mailchimp: env.MC_API_KEY && env.MC_AUDIENCE_ID ? "configured" : "not configured" };
     if (env.DB) { try { await env.DB.prepare(SCHEMA).run(); const c = await env.DB.prepare("SELECT COUNT(*) AS n FROM submissions").first(); r.d1_table = "ok"; r.rows = c.n; } catch (e) { r.d1_table = "ERROR: " + (e.message || e); } }
