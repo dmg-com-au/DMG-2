@@ -109,7 +109,7 @@ async function smtpSend(env, { to, from, fromName, subject, html, text, replyTo 
 async function sendMail(env, { to: sendTo, subject, text, html, replyTo }, connectFn) {
   const to = sendTo ? [sendTo] : (env.NOTIFY_TO || env.TO_EMAIL || "hello@UXagency.com.au").split(",").map((s) => s.trim()).filter(Boolean);
   const from = env.MAIL_FROM || env.FROM_EMAIL || env.SMTP_USER || "no-reply@uxagency.com.au";
-  const fromName = env.MAIL_FROM_NAME || "UX Agency Website";
+  const fromName = env.MAIL_FROM_NAME || "UX Agency";
   const p = { to, from, fromName, subject, text, html, replyTo };
   if (env.BREVO_API_KEY) {                                                           // 0) Brevo
     const r = await fetch("https://api.brevo.com/v3/smtp/email", {
@@ -254,12 +254,13 @@ async function handleSubmission(request, env, kind) {
     return fail(500, "Sorry, we couldn't save your message. Please try again later." + (env.DEBUG === "1" ? " [" + (e.message || e) + "]" : ""), "err");
   }
 
-  const label = kind === "brief" ? "New project brief" : kind === "newsletter" ? "New newsletter subscriber" : "Website contact enquiry";
-  const subject = kind === "brief" ? `New Project Brief from ${f.name}` : kind === "newsletter" ? `New Newsletter Subscriber: ${f.email}` : `Website Contact Enquiry from ${f.name}`;
+  const label = kind === "brief" ? "UX Agency Brief" : kind === "newsletter" ? "UX Agency Signup" : "UX Agency Contact";
+  const subject = `${label} - ${kind === "newsletter" ? f.email : f.name}`;
   const rows = [["Name", f.name], ["Email", f.email], ["Phone", f.phone], ["Organisation", f.organization], ["Message", f.message], ["Newsletter opt-in", kind !== "newsletter" && optin ? "Yes" : ""], ["Page", page], ["IP", ip]].filter(([, v]) => v);
-  const text = `${label}\n\n` + rows.map(([k, v]) => `${k}: ${v}`).join("\n");
+  const text = `${label}\n\n` + rows.map(([k, v]) => `${k}: ${v}`).join("\n") + "\n\nWarm Regards,\nUX Agency\n\nUXagency.com.au";
   const html = `<h2>${esc(label)}</h2><table cellpadding="6" style="border-collapse:collapse">` +
-    rows.map(([k, v]) => `<tr><td style="border:1px solid #ddd"><b>${k}</b></td><td style="border:1px solid #ddd">${esc(v).replace(/\n/g, "<br>")}</td></tr>`).join("") + "</table>";
+    rows.map(([k, v]) => `<tr><td style="border:1px solid #ddd"><b>${k}</b></td><td style="border:1px solid #ddd">${esc(v).replace(/\n/g, "<br>")}</td></tr>`).join("") + "</table>" +
+    `<p>Warm Regards,<br>UX Agency</p><p><a href="https://uxagency.com.au">UXagency.com.au</a></p>`;
 
   let notified = false, mailError = "";
   try {
