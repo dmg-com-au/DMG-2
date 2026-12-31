@@ -120,18 +120,10 @@ async function sendMail(env, { to: sendTo, subject, text, html, replyTo }, conne
     return;
   }
   if (env.SMTP_USER && env.SMTP_PASS) return smtpSend(env, p, connectFn);          // 1) Gmail/any SMTP (like the old PHP)
-  if (env.RESEND_API_KEY) {                                                          // 2) Resend
-    const r = await fetch("https://api.resend.com/emails", {
-      method: "POST", headers: { Authorization: `Bearer ${env.RESEND_API_KEY}`, "content-type": "application/json" },
-      body: JSON.stringify({ from: `${fromName} <${from}>`, to, subject, text, html, ...(replyTo ? { reply_to: replyTo } : {}) }),
-    });
-    if (!r.ok) throw new Error(`Resend ${r.status}: ${(await r.text()).slice(0, 300)}`);
-    return;
-  }
-  if (env.EMAIL && typeof env.EMAIL.send === "function") {                           // 3) Cloudflare send_email binding
+  if (env.EMAIL && typeof env.EMAIL.send === "function") {                           // 2) Cloudflare send_email binding
     return env.EMAIL.send({ to: to.length === 1 ? to[0] : to, from, subject, text, html, ...(replyTo ? { replyTo } : {}) });
   }
-  throw new Error("No email provider configured. Set SMTP_USER + SMTP_PASS (secrets), or RESEND_API_KEY.");
+  throw new Error("No email provider configured. Set BREVO_API_KEY (secret).");
 }
 
 
@@ -171,17 +163,24 @@ async function mailchimpSync(env, kind, f, optin) {
   return { status: (member.status || "ok") + note };
 }
 
+/* ---------------- Signature (both emails) ---------------- */
+const SITE = "https://dmg-cg7.pages.dev/";
+const SIGN_TEXT = `Warm regards,\nUX Agency\n\n${SITE}`;
+const SIGN_HTML = `<p>Warm regards,<br>UX Agency</p><p><a href="${SITE}">${SITE}</a></p>`;
+
 /* ---------------- Welcome email to the visitor ---------------- */
-// Fixed wording only: no visitor text, so the forms can't be used to send spam.
+// Only a cleaned-up name is reused, so links can't be sent through the forms.
 const WELCOME = {
   newsletter: ["Welcome to UX Agency", "Thanks for signing up. We're glad to have you."],
   contact: ["Thanks for contacting UX Agency", "We have received your message and will reply soon."],
   brief: ["We have received your project brief", "Thanks for sending us your brief. We will review it and be in touch."],
 };
-async function sendWelcome(env, kind, email) {
+async function sendWelcome(env, kind, email, name) {
+  const safe = String(name || "").replace(/\.(?=\S)/g, ". ").replace(/[^\p{L}\p{M} .'’-]/gu, "").slice(0, 40).trim();
+  const hi = `Hi ${safe || "there"},`;
   const [subject, line] = WELCOME[kind];
   const replyTo = (env.NOTIFY_TO || "hello@uxagency.com.au").split(",")[0].trim();
-  await sendMail(env, { to: email, subject, replyTo, text: `Hi,\n\n${line}\n\nUX Agency`, html: `<p>Hi,</p><p>${esc(line)}</p><p>UX Agency</p>` });
+  await sendMail(env, { to: email, subject, replyTo, text: `${hi}\n\n${line}\n\n${SIGN_TEXT}`, html: `<p>${esc(hi)}</p><p>${esc(line)}</p>${SIGN_HTML}` });
 }
 
 /* ---------------- Request handling ---------------- */
@@ -257,10 +256,10 @@ async function handleSubmission(request, env, kind) {
   const label = kind === "brief" ? "UX Agency Brief" : kind === "newsletter" ? "UX Agency Signup" : "UX Agency Contact";
   const subject = `${label} - ${kind === "newsletter" ? f.email : f.name}`;
   const rows = [["Name", f.name], ["Email", f.email], ["Phone", f.phone], ["Organisation", f.organization], ["Message", f.message], ["Newsletter opt-in", kind !== "newsletter" && optin ? "Yes" : ""], ["Page", page], ["IP", ip]].filter(([, v]) => v);
-  const text = `${label}\n\n` + rows.map(([k, v]) => `${k}: ${v}`).join("\n") + "\n\nWarm Regards,\nUX Agency\n\nUXagency.com.au";
+  const text = `${label}\n\n` + rows.map(([k, v]) => `${k}: ${v}`).join("\n") + `\n\n${SIGN_TEXT}`;
   const html = `<h2>${esc(label)}</h2><table cellpadding="6" style="border-collapse:collapse">` +
     rows.map(([k, v]) => `<tr><td style="border:1px solid #ddd"><b>${k}</b></td><td style="border:1px solid #ddd">${esc(v).replace(/\n/g, "<br>")}</td></tr>`).join("") + "</table>" +
-    `<p>Warm Regards,<br>UX Agency</p><p><a href="https://uxagency.com.au">UXagency.com.au</a></p>`;
+    SIGN_HTML;
 
   let notified = false, mailError = "";
   try {
@@ -274,7 +273,7 @@ async function handleSubmission(request, env, kind) {
     if (id) await env.DB.prepare("UPDATE submissions SET email_sent = ?, email_error = ? WHERE id = ?").bind(notified ? 1 : 0, notified ? null : mailError.slice(0, 500), id).run();
   } catch (e) { console.error("D1 update failed:", e && e.message || e); }
 
-  try { await sendWelcome(env, kind, f.email); }
+  try { await sendWelcome(env, kind, f.email, f.name); }
   catch (e) { console.error("Welcome email failed:", (e && e.message) || e); }
 
   let mcStatus = "", mcError = "";
@@ -302,7 +301,7 @@ async function api(request, env, path) {
   path = path.replace(/\/+$/, "");
   if (path === "/api/health") {
     const r = { worker: "ok", d1_binding: !!env.DB, d1_table: null,
-      email_provider: env.BREVO_API_KEY ? "brevo" : env.SMTP_USER && env.SMTP_PASS ? "smtp" : env.RESEND_API_KEY ? "resend" : env.EMAIL ? "send_email-binding" : "none",
+      email_provider: env.BREVO_API_KEY ? "brevo" : env.SMTP_USER && env.SMTP_PASS ? "smtp" : env.EMAIL ? "send_email-binding" : "none",
       notify_to: env.NOTIFY_TO || env.TO_EMAIL || "(default hello@UXagency.com.au)",
       mailchimp: env.MC_API_KEY && env.MC_AUDIENCE_ID ? "configured" : "not configured" };
     if (env.DB) { try { await env.DB.prepare(SCHEMA).run(); const c = await env.DB.prepare("SELECT COUNT(*) AS n FROM submissions").first(); r.d1_table = "ok"; r.rows = c.n; } catch (e) { r.d1_table = "ERROR: " + (e.message || e); } }
