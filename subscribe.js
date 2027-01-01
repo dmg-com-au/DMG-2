@@ -31,6 +31,11 @@
         var res = await fetch(ACTION + '?isAjax=1', { method: 'POST', body: new FormData(form) });
         var out = await res.json();
         if (!res.ok || !out.success) throw new Error();
+                fetch('/api/newsletter', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ email: new FormData(form).get('EMAIL'), page: location.pathname })
+        }).catch(function () {});
         msg.textContent = 'Thanks for subscribing!';
         form.reset();
       } catch (err) {
