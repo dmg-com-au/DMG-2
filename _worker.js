@@ -171,13 +171,13 @@ const SIGN_HTML = `<p>Warm regards,<br>DMG</p><p><a href="${SITE}">dmg.com.au</a
 /* ---------------- Welcome email to the visitor ---------------- */
 // Only a cleaned-up name is reused, so links can't be sent through the forms.
 const WELCOME = {
-  newsletter: ["Welcome to DMG", "Thanks for signing up. We're glad to have you."],
+    newsletter: ["Thank you for subscribing to DMG", "Thank you for subscribing to DMG."],
   contact: ["Thanks for contacting DMG", "We have received your message and will reply soon."],
   brief: ["We have received your project brief", "Thanks for sending us your brief. We will review it and be in touch."],
 };
 async function sendWelcome(env, kind, email, name) {
   const safe = String(name || "").replace(/\.(?=\S)/g, ". ").replace(/[^\p{L}\p{M} .'’-]/gu, "").slice(0, 40).trim();
-  const hi = `Hi ${safe || "there"},`;
+  const hi = safe ? `Hi ${safe},` : "Hello,";
   const [subject, line] = WELCOME[kind];
   const replyTo = (env.NOTIFY_TO || "hello@dmg.com.au").split(",")[0].trim();
   await sendMail(env, { to: email, subject, replyTo, text: `${hi}\n\n${line}\n\n${SIGN_TEXT}`, html: `<p>${esc(hi)}</p><p>${esc(line)}</p>${SIGN_HTML}` });
