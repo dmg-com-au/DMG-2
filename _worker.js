@@ -325,6 +325,10 @@ export default {
       try { return await api(request, env, url.pathname); }
       catch (e) { return J({ error: "Server error", detail: env.DEBUG === "1" ? String(e.message || e) : undefined }, 500); }
     }
-    return env.ASSETS.fetch(request);
+    const res = await env.ASSETS.fetch(request);
+    if (!(res.headers.get("content-type") || "").includes("text/html")) return res;
+    return new HTMLRewriter()
+      .on("body", { element(el) { el.append('<script src="/subscribe.js" defer></script>', { html: true }); } })
+      .transform(res);
   },
 };
