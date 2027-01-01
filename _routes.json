@@ -1,1 +1,5 @@
-{"version":1,"include":["/api/*"],"exclude":[]}
+{
+  "version": 1,
+  "include": ["/*"],
+  "exclude": ["/wp-content/*", "/wp-includes/*", "/subscribe.js"]
+}
